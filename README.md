@@ -16,7 +16,7 @@ detailed script and interpretation. Major results are shown below in
 **Principal investigator:** Sergi Castellano Hereza<br>
 **Analysis status:** preliminary study; additional samples and refined cell-type
 annotations are in progress<br>
-**Main question:** are extravillous trophoblast-endothelial spatial relationships
+**Main question:** how are extravillous trophoblast-endothelial spatial relationships
 and candidate ligand-receptor communication programs altered in severe PE?
 
 ## Project Overview
