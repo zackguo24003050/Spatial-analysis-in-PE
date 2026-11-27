@@ -1,0 +1,781 @@
+---
+title: "CellChat analysis of multiple spatial transcriptomics datasets"
+author:
+- name: Zack Guo
+  affiliation: UCL Institute of Child Health
+  email: wegmzgu@ucl.ac.uk
+date: "`r format(Sys.time(), '%B %e, %Y')`"
+output:
+  html_document:
+    highlight: tango
+    toc: yes
+    toc_float: yes
+    toc_depth: '5'
+    df_print: paged
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+```
+
+#Load the library
+```{r}
+library(SpatialCellChat)
+library(CellChat)
+library(Matrix)
+library(patchwork)
+library(dplyr)
+library(ggplot2)
+library(Seurat)
+options(stringsAsFactors = F)
+
+# SpatialCellChat progressr workaround for R Markdown
+future::plan("sequential")
+```
+#Load the spatial boundary correction
+<details>
+<summary>Spatial boundary correction functions</summary>
+
+These functions keep spatial neighbours within each donor without changing the model parameters.
+
+```{r spatial-boundary-correction}
+# Project-local patch for SpatialCellChat 0.1.0, commit
+# be88f300464cf970b36a6165ea7d2e41a47a7511 (upstream GPL-3).
+# Does not modify the installed namespace or change label permutations.
+
+# Match each donor to its coordinate conversion and distance tolerance.
+boundary_parameter <- function(value, sample, factor.names, name) {
+  if (length(value) == 1L) return(rep(value, length(sample)))
+  if (is.null(names(value))) names(value) <- factor.names
+  if (is.null(names(value)) || anyDuplicated(names(value)) ||
+      !all(sample %in% names(value))) {
+    stop(name, " must be scalar or named by samples in spatial.factors")
+  }
+  unname(value[sample])
+}
+
+boundary_domains <- function(meta, boundary.by = "samples") {
+  fields <- unique(c("samples", boundary.by))
+  stopifnot(all(fields %in% names(meta)))
+  if (anyNA(meta[, fields, drop = FALSE])) {
+    stop("Missing sample or independent spatial-domain identifiers")
+  }
+  # Integer codes keep repeated or punctuation-containing ROI names distinct.
+  codes <- lapply(meta[fields], function(x) match(x, unique(x)))
+  do.call(interaction, c(unname(codes), list(drop = TRUE, lex.order = TRUE)))
+}
+
+# Build neighbours separately for each donor or independent section.
+computeCellDistance_boundary <- function(coordinates, interaction.range = 250,
+                                         contact.range = 10, ratio = 1, tol = 5,
+                                         domains, samples = domains) {
+  xy <- as.matrix(coordinates)
+  stopifnot(ncol(xy) == 2L, all(is.finite(xy)), nrow(xy) > 0L,
+            length(domains) == nrow(xy), length(samples) == nrow(xy),
+            !anyNA(domains), !anyNA(samples))
+  domains <- as.character(domains)
+  samples <- as.character(samples)
+  ids <- split(seq_len(nrow(xy)), factor(domains, levels = unique(domains)))
+  result <- lapply(ids, function(idx) {
+    sample <- unique(samples[idx])
+    if (length(sample) != 1L) stop("A spatial domain cannot contain multiple donors")
+    r <- if (length(ratio) == 1L) ratio else ratio[[sample]]
+    t <- if (length(tol) == 1L) tol else tol[[sample]]
+    stopifnot(length(r) == 1L, is.finite(r), r > 0,
+              length(t) == 1L, is.finite(t), t >= 0)
+    # Exact radius search avoids allocating a dense donor-by-donor matrix.
+    nn <- BiocNeighbors::findNeighbors(
+      xy[idx, , drop = FALSE], threshold = (interaction.range + t) / r,
+      BNPARAM = BiocNeighbors::KmknnParam()
+    )
+    i <- unlist(nn$index, use.names = FALSE)
+    j <- rep(seq_along(idx), lengths(nn$index))
+    x <- unlist(nn$distance, use.names = FALSE)
+    keep <- x > 0 & x <= (interaction.range + t) / r
+    list(i = idx[i[keep]], j = idx[j[keep]], x = x[keep] * r,
+         contact = x[keep] * r <= contact.range + t)
+  })
+  field <- function(nm) unlist(lapply(result, `[[`, nm), use.names = FALSE)
+  i <- field("i"); j <- field("j"); x <- field("x")
+  contact <- field("contact")
+  rm(result, field)
+  dims <- rep(nrow(xy), 2L)
+  distance <- Matrix::sparseMatrix(i = i, j = j, x = x, dims = dims)
+  adjacency <- Matrix::sparseMatrix(i = i[contact], j = j[contact],
+                                    x = rep(1, sum(contact)), dims = dims)
+  Matrix::diag(adjacency) <- 1
+  list(d.spatial = distance, adj.contact = adjacency)
+}
+
+boundary_graph <- function(object, coordinates, ratio, tol, interaction.range,
+                           contact.range, boundary.by) {
+  cells <- colnames(object@data.signaling)
+  stopifnot(identical(rownames(object@meta), cells),
+            identical(rownames(coordinates), cells),
+            all(c("samples", boundary.by) %in% names(object@meta)))
+  meta <- object@meta
+  samples <- as.character(meta$samples)
+  domains <- boundary_domains(meta, boundary.by)
+  factor.names <- rownames(object@images$spatial.factors)
+  sample.ids <- unique(samples)
+  ratio <- setNames(boundary_parameter(ratio, sample.ids, factor.names, "ratio"), sample.ids)
+  tol <- setNames(boundary_parameter(tol, sample.ids, factor.names, "tol"), sample.ids)
+  computeCellDistance_boundary(coordinates, interaction.range, contact.range,
+                               ratio, tol, domains, samples)
+}
+
+sparse_edge_indices <- function(mat) {
+  list(i = mat@i + 1L, j = rep.int(seq_len(ncol(mat)), diff(mat@p)))
+}
+
+# Calculate the original L-R formula only where a spatial edge exists.
+masked_crossprod <- function(x, y, spatial) {
+  # Only candidate edges survive multiplication by P.spatial. Evaluate the
+  # same outer product there, without materializing all n_cells^2 pairs.
+  edge <- sparse_edge_indices(spatial)
+  i <- edge$i; j <- edge$j
+  values <- as.numeric(x)[i] * as.numeric(y)[j]
+  keep <- values != 0
+  Matrix::sparseMatrix(i = i[keep], j = j[keep], x = values[keep],
+                       dims = dim(spatial))
+}
+
+fast_hill <- function(dataLR, Kh, n) {
+  powered <- dataLR@x^n
+  dataLR@x <- powered / (Kh^n + powered)
+  dataLR
+}
+
+fast_cofactor_product <- function(SparseMat, DenseVec) {
+  edge <- sparse_edge_indices(SparseMat)
+  SparseMat@x <- SparseMat@x * (as.numeric(DenseVec)[edge$i] * as.numeric(DenseVec)[edge$j])
+  SparseMat
+}
+
+replace_call_once <- function(fun, old, new) {
+  hits <- 0L
+  walk <- function(node) {
+    if (identical(node, old)) {
+      hits <<- hits + 1L
+      return(new)
+    }
+    if (is.call(node) || is.expression(node)) {
+      for (k in seq_along(node)) {
+        # Missing arguments (e.g. matrix[i, ]) are symbols too.
+        if (!identical(node[[k]], quote(expr = ))) node[k] <- list(walk(node[[k]]))
+      }
+    }
+    node
+  }
+  body(fun) <- walk(body(fun))
+  if (hits != 1L) stop("Source mismatch: expected exactly one kernel call, got ", hits)
+  fun
+}
+
+# Return a private computeCommunProb function; the installed package stays unchanged.
+make_boundary_compute <- function(boundary.by = "samples", sparse.kernel = TRUE) {
+  namespace <- asNamespace("SpatialCellChat")
+  sha <- utils::packageDescription("SpatialCellChat")$RemoteSha
+  if (!identical(sha, "be88f300464cf970b36a6165ea7d2e41a47a7511")) {
+    stop("Patch has only been validated against SpatialCellChat be88f300")
+  }
+  fun <- get("computeCommunProb", namespace)
+  env <- new.env(parent = namespace)
+  env$boundary.by <- boundary.by
+  env$boundary_graph <- boundary_graph
+  # One explicit source substitution supplies metadata to the spatial graph.
+  fun <- replace_call_once(fun,
+    quote(computeCellDistance(coordinates = data.spatial, ratio = ratio,
+      interaction.range = interaction.range, contact.range = contact.range, tol = tol)),
+    quote(boundary_graph(object, data.spatial, ratio, tol, interaction.range,
+                         contact.range, boundary.by)))
+  if (sparse.kernel) {
+    fun <- replace_call_once(fun, quote(Matrix::crossprod(x_, y_)),
+                            quote(masked_crossprod(x_, y_, P.spatial)))
+    env$masked_crossprod <- masked_crossprod
+    env$HillFunctionFordataLR <- fast_hill
+    env$myElementwiseProduct <- fast_cofactor_product
+  }
+  env$createPspatialFrom_dspatial <- function(d.spatial, distance.use = TRUE) {
+    if (!length(d.spatial@x)) {
+      if (distance.use) stop("No positive within-domain distances; spatial scaling is undefined")
+      Matrix::diag(d.spatial) <- 1
+      return(d.spatial)
+    }
+    get("createPspatialFrom_dspatial", namespace)(d.spatial, distance.use)
+  }
+  environment(fun) <- env
+  fun
+}
+
+# Use in place of computeCommunProb; all model arguments pass through unchanged.
+# Independent sections can be separated with boundary.by = c("samples", "section_id").
+computeCommunProb_boundary <- function(object, ..., boundary.by = "samples") {
+  compute <- make_boundary_compute(boundary.by = boundary.by)
+  object <- compute(object, ...)
+  assert_no_cross_edges(object, boundary.by = boundary.by)
+  object
+}
+
+edge_stats <- function(chat, domain = chat@meta$samples) {
+  arr <- chat@net$prob.cell
+  stopifnot(length(domain) == nrow(chat@meta), !anyNA(domain),
+            identical(dimnames(arr)[[1]], rownames(chat@meta)),
+            identical(dimnames(arr)[[2]], rownames(chat@meta)))
+  cross <- domain[arr$i] != domain[arr$j]
+  c(nonzero_entries = sum(arr$x != 0), cross_entries = sum(cross & arr$x != 0),
+    cell_weight = sum(arr$x), cross_weight = sum(arr$x[cross]))
+}
+
+# Check both stored graph formats and both L-R probability representations.
+assert_no_cross_edges <- function(chat, domain = NULL, boundary.by = "samples") {
+  cells <- colnames(chat@data.signaling)
+  if (is.null(domain)) domain <- boundary_domains(chat@meta, boundary.by)
+  stopifnot(identical(rownames(chat@meta), cells))
+  stats <- edge_stats(chat, domain)
+  audit <- function(mat) {
+    edge <- sparse_edge_indices(mat)
+    nonzero <- mat@x != 0
+    c(nonzero = sum(nonzero), cross = sum(nonzero & domain[edge$i] != domain[edge$j]))
+  }
+  out <- lapply(chat@images$result.computeCellDistance, audit)
+  out <- c(out, lapply(chat@net$tmp$prob.cell, audit))
+  if (any(vapply(out, function(x) x[["cross"]] != 0, logical(1)))) {
+    stop("Cross-domain edges detected")
+  }
+  stopifnot(stats[["cross_entries"]] == 0)
+  invisible(out)
+}
+```
+
+</details>
+#Load data
+```{r}
+obj_six <- readRDS(
+  "C:/Bioinfo General/Spatial Analysis/Spatial analysis project/Data/Spatial_Xenium_six_donors_Myometrium.rds"
+)
+```
+
+#Main function for processing and calculating interaction for multiple spatial dataset
+```{r}
+run_multisample_condition_cellchat <- function(dataset, donors_use, signaling.type) {
+  # Use SpatialCellChat explicitly for functions also exported by CellChat.
+  
+  ###Part I: Data input & processing and initialization of CellChat object
+  
+  
+  ##Load data
+  
+  obj_condition <- subset(
+    dataset,
+    subset = donor %in% donors_use
+  )
+  
+  # Set Xenium as the active assay
+  DefaultAssay(obj_condition) <- "Xenium"
+  
+  # Generate normalized log-expression data
+  obj_condition <- NormalizeData(
+    obj_condition,
+    assay = "Xenium",
+    normalization.method = "LogNormalize",
+    scale.factor = 10000,
+    verbose = FALSE
+  )
+  
+  # Join Seurat v5 layers into a single assay layer
+  obj_condition <- JoinLayers(
+    obj_condition,
+    assay = "Xenium"
+  )
+  
+  
+  ##Prepare input data for CellChat analysis
+  
+  # a column named `samples` should be provided for spatial transcriptomics analysis,
+  # which is useful for analyzing cell-cell communication by aggregating multiple samples/replicates.
+  obj_condition$samples <- factor(
+    obj_condition$donor,
+    levels = donors_use
+  )
+  
+  # define the meta data
+  obj_condition$labels <- factor(
+    obj_condition$CellTypeManual.l2
+  )
+  
+  # Check the cell labels
+  unique(obj_condition$labels)
+  
+  # Check the sample labels
+  unique(obj_condition$samples)
+  
+  
+  ##Load spatial transcriptomics information
+  
+  # Spatial locations of cells are required
+  spatial.locs <- obj_condition@meta.data[
+    colnames(obj_condition),
+    c("centroid_X_1", "centroid_X_2"),
+    drop = FALSE
+  ]
+  
+  colnames(spatial.locs) <- c("x", "y")
+  
+  # Scale factors of spatial coordinates
+  conversion.factor <- 1
+  spot.size <- 10
+  
+  spatial.factors <- data.frame(
+    ratio = rep(conversion.factor, length(donors_use)),
+    tol = rep(spot.size/2, length(donors_use))
+  )
+  
+  rownames(spatial.factors) <- donors_use
+  
+  
+  ##Create a CellChat object
+  
+  cellchat <- SpatialCellChat::createSpatialCellChat(
+    object = obj_condition,
+    group.by = "labels",
+    assay = "Xenium",
+    datatype = "spatial",
+    coordinates = spatial.locs,
+    spatial.factors = spatial.factors
+  )
+  
+  cellchat
+  
+  
+  ##Set the ligand-receptor interaction database
+  
+  custom_lr_clec11a_kit <- data.frame(
+    ligand = "CLEC11A",
+    receptor = "KIT",
+    
+    # Assign an individual pathway name so that the pair can be
+    # retained in pathway-level CellChat analysis
+    pathway_name = "CLEC11A",
+    
+    interaction_name = "CLEC11A_KIT",
+    interaction_name_2 = "CLEC11A - KIT",
+    
+    # CLEC11A is treated as a soluble ligand
+    annotation = "Secreted Signaling",
+    
+    evidence = paste(
+      "NicheNet-predicted EVT-to-artery interaction;",
+      "Greenbaum et al., Nature 2023, Fig. 6h;",
+      "doi:10.1038/s41586-023-06298-9"
+    ),
+    
+    stringsAsFactors = FALSE
+  )
+  
+  # Merge the custom pair with the built-in human CellChat database
+  CellChatDB_custom <- SpatialCellChat::updateCellChatDB(
+    db = custom_lr_clec11a_kit,
+    merged = TRUE,
+    species_target = "human"
+  )
+  
+  CellChatDB <- CellChatDB.human # use CellChatDB.human if running on human data
+  
+  # use a subset of CellChatDB for cell-cell communication analysis
+  CellChatDB_contact <- SpatialCellChat::subsetDB(
+    CellChatDB,
+    search = "Cell-Cell Contact",
+    key = "annotation"
+  )
+  
+  CellChatDB_secreted <- SpatialCellChat::subsetDB(
+    CellChatDB_custom,
+    search = "Secreted Signaling",
+    key = "annotation"
+  )
+  
+  CellChatDB_use <- switch(
+    signaling.type,
+    contact = CellChatDB_contact,
+    secreted = CellChatDB_secreted
+  )
+  
+  # set the used database in the object
+  cellchat@DB <- CellChatDB_use
+  
+  
+  ##Preprocessing the expression data for cell-cell communication analysis
+  
+  # subset the expression data of signaling genes for saving computation cost
+  cellchat <- SpatialCellChat::subsetData(cellchat) # This step is necessary even if using the whole database
+  
+  # Count how many cells express each signalling gene
+  # Do this BEFORE preProcessing/ALRA imputation
+  n_cells_expressed <- Matrix::rowSums(
+    cellchat@data.signaling > 0
+  )
+  
+  # Retain genes detected in at least 10 cells
+  min_cells_gene <- 10
+  
+  features_small_panel <- names(
+    n_cells_expressed[n_cells_expressed >= min_cells_gene]
+  )
+  
+  # Run SpatialCellChat preprocessing
+  cellchat <- preProcessing(cellchat)
+  
+  # Manually assign the genes retained for the small Xenium panel
+  # This replaces identifyOverExpressedGenes()
+  cellchat@var.features[["features"]] <- features_small_panel
+  
+  cellchat@var.features[["features.info"]] <- data.frame(
+    features = names(n_cells_expressed),
+    n_cells_expressed = as.numeric(n_cells_expressed),
+    selected = n_cells_expressed >= min_cells_gene,
+    row.names = names(n_cells_expressed),
+    stringsAsFactors = FALSE
+  )
+  
+  # identify over-expressed ligand-receptor interactions
+  cellchat <- SpatialCellChat::identifyOverExpressedInteractions(cellchat)
+  
+  nrow(cellchat@LR$LRsig)
+  unique(cellchat@LR$LRsig$annotation)
+  
+  
+  ###Part II: Inference of cell-cell communication network
+  
+  
+  ##Compute the communication probability and infer cellular communication network
+  
+  cellchat <- switch(
+    signaling.type,
+    
+    contact = computeCommunProb_boundary(
+      cellchat,
+      distance.use = TRUE,
+      scale.distance = 3.4,
+      contact.dependent = TRUE,
+      interaction.range = 250,
+      contact.range = 20
+    ),
+    
+    secreted = computeCommunProb_boundary(
+      cellchat,
+      distance.use = TRUE,
+      scale.distance = 3.4,
+      contact.dependent = FALSE,
+      interaction.range = 250
+    )
+  )
+  
+  
+  ##Filtering
+
+  cellchat <- filterProbability(cellchat)
+  
+  cellchat <- SpatialCellChat::filterCommunication(
+    cellchat,
+    min.cells = NULL,
+    min.links = 10,
+    min.cells.sr = 10
+  )
+  
+  
+  ##Calculate group-level LR communication probability
+  
+  cellchat <- computeAvgCommunProb(
+    cellchat,
+    avg.type = "avg",
+    min.percent = 0.1,
+    min.cells.sr = 10,
+    do.permutation = TRUE,
+    nboot = 100,
+    seed.use = 1L
+  )
+  
+  cellchat <- SpatialCellChat::filterCommunication(
+    cellchat,
+    min.cells = 10,
+    min.links = NULL,
+    min.cells.sr = NULL
+  )
+  
+  
+  ##Infer the cell-cell communication at a signaling pathway level
+  
+  cellchat <- SpatialCellChat::computeCommunProbPathway(
+    cellchat,
+    thresh = 0.05,
+    do.group = TRUE,
+    do.cell = FALSE
+  )
+  
+  
+  ##Calculate the aggregated cell-cell communication network
+  
+  cellchat <- SpatialCellChat::aggregateNet(cellchat)
+  
+  
+  ##Compute network centrality scores
+  
+  cellchat <- SpatialCellChat::netAnalysis_computeCentrality(
+    cellchat,
+    slot.name = "net",
+    do.group = TRUE,
+    degree.only = TRUE
+  )
+  
+  try(
+    cellchat <- SpatialCellChat::netAnalysis_computeCentrality(
+      cellchat,
+      slot.name = "netP",
+      do.group = TRUE,
+      degree.only = TRUE
+    ),
+    silent = TRUE
+  )
+  
+  
+  ##Return final CellChat object
+  
+  return(cellchat)
+}
+```
+
+#Apply function to control group
+```{r}
+condition_donors <- list(
+  control = c("FVB", "FVQ"),
+  disease = c("FCM", "FEP", "FVS", "FAM")
+)
+signaling_types <- c("contact", "secreted")
+
+cellchat_by_condition <- lapply(condition_donors, function(donors_use) {
+  setNames(
+    lapply(signaling_types, function(signaling_type) {
+      run_multisample_condition_cellchat(
+        dataset = obj_six,
+        donors_use = donors_use,
+        signaling.type = signaling_type
+      )
+    }),
+    signaling_types
+  )
+})
+
+cellchat.control.contact <- cellchat_by_condition$control$contact
+cellchat.control.secreted <- cellchat_by_condition$control$secreted
+cellchat.disease.contact <- cellchat_by_condition$disease$contact
+cellchat.disease.secreted <- cellchat_by_condition$disease$secreted
+```
+#Save RDS
+```{r}
+output_data_dir <- "C:/Bioinfo General/Spatial Analysis/Spatial analysis project/Output/Data/multi_sample_cellchat"
+dir.create(output_data_dir, recursive = TRUE, showWarnings = FALSE)
+
+file_suffix <- c(
+  contact = "contactRange20",
+  secreted = "secreted_range250"
+)
+
+invisible(lapply(names(cellchat_by_condition), function(condition) {
+  lapply(signaling_types, function(signaling_type) {
+    saveRDS(
+      cellchat_by_condition[[condition]][[signaling_type]],
+      file.path(
+        output_data_dir,
+        paste0(
+          "cellchat_", condition, "_multi_",
+          file_suffix[[signaling_type]], "_final.rds"
+        )
+      )
+    )
+  })
+}))
+```
+
+# Visualize multi-sample pathway scores
+
+```{r}
+multi_sample_dir <- "C:/Bioinfo General/Spatial Analysis/Spatial analysis project/Output/Data/multi_sample_cellchat"
+signaling_types <- c("contact", "secreted")
+file_suffix <- c(
+  contact = "contactRange20",
+  secreted = "secreted_range250"
+)
+
+# Reuse freshly computed objects during a full run, or load checkpoints when
+# starting the notebook from this section.
+if (!exists("cellchat_by_condition")) {
+  conditions <- c("control", "disease")
+  cellchat_by_condition <- setNames(
+    lapply(conditions, function(condition) {
+      setNames(
+        lapply(signaling_types, function(signaling_type) {
+          readRDS(file.path(
+            multi_sample_dir,
+            paste0(
+              "cellchat_", condition, "_multi_",
+              file_suffix[[signaling_type]], "_final.rds"
+            )
+          ))
+        }),
+        signaling_types
+      )
+    }),
+    conditions
+  )
+}
+
+compute_multi_single_pathway_centrality <- function(chat) {
+  SpatialCellChat::netAnalysis_computeCentrality(
+    chat,
+    slot.name = "netP",
+    do.group = FALSE,
+    degree.only = TRUE
+  )
+}
+
+cellchat_by_condition <- lapply(cellchat_by_condition, function(chats) {
+  lapply(chats, compute_multi_single_pathway_centrality)
+})
+
+cellchat.control.contact <- cellchat_by_condition$control$contact
+cellchat.control.secreted <- cellchat_by_condition$control$secreted
+cellchat.disease.contact <- cellchat_by_condition$disease$contact
+cellchat.disease.secreted <- cellchat_by_condition$disease$secreted
+
+celltype_cols <- c(
+  "eEVT" = "#E64B35",
+  "Endothelial" = "#4DBBD5",
+  "EVT" = "#00A087"
+)
+
+make_multi_spatial_plot <- function(chat, condition) {
+  SpatialCellChat::spatialDimPlot(chat, point.size = 1) +
+    ggtitle(condition) +
+    scale_color_manual(values = celltype_cols, limits = names(celltype_cols), drop = FALSE) +
+    scale_fill_manual(values = celltype_cols, limits = names(celltype_cols), drop = FALSE)
+}
+
+p_control_contact <- make_multi_spatial_plot(cellchat.control.contact, "Control")
+p_disease_contact <- make_multi_spatial_plot(cellchat.disease.contact, "Disease")
+p_control_secreted <- make_multi_spatial_plot(cellchat.control.secreted, "Control")
+p_disease_secreted <- make_multi_spatial_plot(cellchat.disease.secreted, "Disease")
+
+plot_multi_pathway_score <- function(p_spatial, chat, pathway.show, point.size = 1) {
+  pathway.available <- if ("pathways.cell" %in% names(chat@netP)) {
+    chat@netP$pathways.cell
+  } else {
+    chat@netP$pathways
+  }
+  
+  if (!pathway.show %in% pathway.available) {
+    message(pathway.show, " is not present in this CellChat object.")
+    return(NULL)
+  }
+  
+  g1 <- SpatialCellChat::spatialVisual_scoring(
+    chat,
+    signaling = pathway.show,
+    slot.name = "netP",
+    do.group = FALSE,
+    measure = c("outdeg"),
+    do.binary = FALSE,
+    color.heatmap = "Blues",
+    point.size = point.size
+  )
+  
+  g2 <- SpatialCellChat::spatialVisual_scoring(
+    chat,
+    signaling = pathway.show,
+    slot.name = "netP",
+    do.group = FALSE,
+    measure = c("indeg"),
+    do.binary = FALSE,
+    color.heatmap = "Reds",
+    point.size = point.size
+  )
+  
+  g3 <- SpatialCellChat::spatialVisual_scoring(
+    chat,
+    signaling = pathway.show,
+    slot.name = "netP",
+    do.group = FALSE,
+    merge = TRUE,
+    do.binary = FALSE,
+    color.heatmap = c("Blues", "Reds", "Purples"),
+    point.size = point.size
+  )
+  
+  patchwork::wrap_plots(p_spatial, g1, g2, g3, ncol = 4)
+}
+
+```
+
+## NOTCH multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_contact, cellchat.control.contact, "NOTCH")
+plot_multi_pathway_score(p_disease_contact, cellchat.disease.contact, "NOTCH")
+```
+
+## NCAM multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_contact, cellchat.control.contact, "NCAM")
+plot_multi_pathway_score(p_disease_contact, cellchat.disease.contact, "NCAM")
+```
+
+## PD-L1 multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_contact, cellchat.control.contact, "PD-L1")
+plot_multi_pathway_score(p_disease_contact, cellchat.disease.contact, "PD-L1")
+```
+
+## TNF multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_secreted, cellchat.control.secreted, "TNF")
+plot_multi_pathway_score(p_disease_secreted, cellchat.disease.secreted, "TNF")
+```
+
+## IL1 multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_secreted, cellchat.control.secreted, "IL1")
+plot_multi_pathway_score(p_disease_secreted, cellchat.disease.secreted, "IL1")
+```
+
+## VEGF multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_secreted, cellchat.control.secreted, "VEGF")
+plot_multi_pathway_score(p_disease_secreted, cellchat.disease.secreted, "VEGF")
+```
+
+## LEP multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_secreted, cellchat.control.secreted, "LEP")
+plot_multi_pathway_score(p_disease_secreted, cellchat.disease.secreted, "LEP")
+```
+
+## IL2 multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_secreted, cellchat.control.secreted, "IL2")
+plot_multi_pathway_score(p_disease_secreted, cellchat.disease.secreted, "IL2")
+```
+
+## IL4 multi-sample pathway scores
+
+```{r, fig.width=16, fig.height=4}
+plot_multi_pathway_score(p_control_secreted, cellchat.control.secreted, "IL4")
+plot_multi_pathway_score(p_disease_secreted, cellchat.disease.secreted, "IL4")
+```
+
