@@ -196,8 +196,8 @@ The script groups FVB and FVQ as control and FAM, FCM, FEP, and FVS as disease.
 contains the downstream control-disease comparison, including donor-averaged
 interaction-count summaries and pooled condition-level comparisons.
 
-**Result.** The pooled condition networks prioritize NOTCH and NCAM in control,
-along with VEGF-associated secreted signaling. Disease shows stronger candidate
+**Result.** The pooled condition networks prioritize NOTCH and NCAM in control.
+Disease shows stronger candidate
 inflammatory programs, including TNF and interleukin pathways. These pooled
 network differences are for pathway prioritization, not independent donor-level
 statistical tests.
@@ -318,7 +318,7 @@ self-neighbor signal in FAM than in FVB. This one-donor-per-condition
 observation remains exploratory rather than establishing a reproducible PE
 effect.
 
-Across the exploratory analyses, NOTCH, NCAM, CLEC11A, VEGF, and inflammatory signaling
+Across the exploratory analyses, NOTCH, NCAM, CLEC11A, and inflammatory signaling
 emerged as candidates for follow-up. The evidence remains preliminary, but it
 provides a focused set of hypotheses and a reusable computational framework for
 the group's planned expanded study.
