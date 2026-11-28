@@ -111,9 +111,7 @@ networks, up to the original cell ordering. The `computeCommunProb_boundary()`
 wrapper applies these graphs during communication inference and checks that
 the stored spatial graphs and cell-level L-R probabilities contain no
 cross-donor edges. This is a correction at graph construction, not deletion of
-edges from a finished result. The wrapper leaves the supplied model parameters
-and subsequent analysis steps unchanged; it does not replace donor-level
-statistical testing.
+edges from a finished result. 
 
 ![Cross-donor spatial edges before and after donor-restricted graph construction](figures/cross-donor-edges-before-after.png)
 
