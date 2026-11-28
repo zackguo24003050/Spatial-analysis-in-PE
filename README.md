@@ -335,22 +335,6 @@ expressing-cell fraction; color is scaled average expression.*
 pooled control (left) and PE (right) cells. Dot size is the expressing-cell
 fraction; color is scaled average expression.*
 
-## Interpretation of the Multisample Comparison
-
-The repository contains two related but distinct forms of comparison:
-
-- **Donor-level summaries** are calculated from the six independently inferred
-  SpatialCellChat objects.
-- **Pooled condition objects** retain donor identity through the `samples`
-  field but infer one communication network for all control cells and one for
-  all disease cells. RankNet, centrality, and several differential network plots
-  describe these pooled objects.
-
-The pooled plots are useful for pathway prioritization, but they do not
-constitute a donor-level statistical test. The unequal cohort size of two
-controls and four disease donors should also be considered when interpreting
-condition-level differences.
-
 ## Overall Conclusion
 
 This pilot project established an end-to-end workflow for spatial neighborhood
