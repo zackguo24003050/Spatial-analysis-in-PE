@@ -12,6 +12,11 @@ on the Myriad computing cluster. The R Markdown files contain
 detailed script and interpretation. Major results are shown below in
 "Analysis Workflow and Preliminary Results".
 
+Alongside the biological analysis, we identified cross-donor spatial links in
+our pooled SpatialCellChat objects and implemented donor-restricted graph
+construction to prevent communication between unrelated tissue sections. The
+correction is integrated into the local and Myriad multisample workflows.
+
 **Supervisor:** Yara Elana Sanchez Corrales<br>
 **Principal investigator:** Sergi Castellano Hereza<br>
 **Analysis status:** preliminary study; additional samples and refined cell-type
@@ -352,6 +357,12 @@ This pilot project established an end-to-end workflow for spatial neighborhood
 analysis and ligand-receptor inference in Xenium data from the maternal-fetal
 interface. The work progressed from an initial one-control, one-disease
 comparison to a six-donor SpatialCellChat analysis.
+
+A methodological outcome was identifying and correcting cross-donor spatial
+edges in the pooled inference workflow. Donor-restricted sparse graph
+construction and explicit boundary checks now form part of both multisample
+scripts. This addresses spatial isolation between donors, while donor-level
+statistical analysis remains necessary for condition-level conclusions.
 
 The initial COZI comparison suggested a weaker permutation-standardized eEVT
 self-neighbor signal in FAM than in FVB. This one-donor-per-condition
