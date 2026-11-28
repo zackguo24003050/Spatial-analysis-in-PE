@@ -247,7 +247,7 @@ interaction-count summaries and pooled condition-level comparisons.
 
 **Result.** The pooled condition networks prioritize NOTCH and NCAM in control.
 Disease shows stronger candidate
-inflammatory programs, including TNF and interleukin pathways. 
+inflammatory programs, including CXCL, CCL, TNF, and interleukin pathways.
 
 ![Contact and secreted pathway rankings from pooled six-donor condition objects](figures/six-donor-cellchat-ranknet.png)
 
@@ -368,7 +368,7 @@ self-neighbor signal in FAM than in FVB. This one-donor-per-condition
 observation remains exploratory rather than establishing a reproducible PE
 effect.
 
-Across the exploratory analyses, NOTCH, NCAM, CLEC11A, and inflammatory signaling
+Across the exploratory analyses, NOTCH, NCAM, CLEC11A, and inflammatory signaling (including CXCL and CCL)
 emerged as candidates for follow-up. The evidence remains preliminary, but it
 provides a focused set of hypotheses and a reusable computational framework for
 the group's planned expanded study.
