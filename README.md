@@ -115,6 +115,14 @@ edges from a finished result. The wrapper leaves the supplied model parameters
 and subsequent analysis steps unchanged; it does not replace donor-level
 statistical testing.
 
+![Cross-donor spatial edges before and after donor-restricted graph construction](figures/cross-donor-edges-before-after.png)
+
+*Cross-donor spatial edges before and after correction. Left: contact graphs;
+right: secreted-signaling distance graphs. Rows show Control (two donors) and
+Disease (four donors). Labels give cross-donor cell-pair counts and their
+percentage of directed non-self spatial edges. All corrected graphs contain
+zero cross-donor edges.*
+
 The corrected workflows are available in:
 
 - **Local notebook:** [`SpatialCellChat multiple sample.Rmd`](SpatialCellChat%20multiple%20sample.Rmd).
