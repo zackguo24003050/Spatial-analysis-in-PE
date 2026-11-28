@@ -249,18 +249,26 @@ interaction-count summaries and pooled condition-level comparisons.
 Disease shows stronger candidate
 inflammatory programs, including CXCL, CCL, TNF, and interleukin pathways.
 
-![Contact and secreted pathway rankings from pooled six-donor condition objects](figures/six-donor-cellchat-ranknet.png)
+![Contact pathway rankings from pooled six-donor condition objects](figures/six-donor-contact-ranknet.png)
 
-*Six-donor pooled pathway rankings. Left half:
-contact-dependent signaling; right half: secreted signaling. Within each half,
-relative information flow is plotted beside information flow for control
+*Six-donor pooled contact pathway rankings. Relative information flow is
+plotted beside information flow for control
 (two donors) and disease (four donors).*
 
-![Contact and secreted cell-type signaling patterns from pooled six-donor condition objects](figures/six-donor-cellchat-patterns.png)
+![Secreted pathway rankings from pooled six-donor condition objects](figures/six-donor-secreted-ranknet.png)
 
-*Six-donor pooled cell-type signaling patterns. Left:
-contact-dependent pathways; right: secreted pathways. Rows are pathways and
-columns are eEVT, Endothelial, or EVT cell groups in each condition.*
+*Six-donor pooled secreted pathway rankings. Relative information flow is
+plotted beside information flow for control (two donors) and disease (four donors).*
+
+![Contact cell-type signaling patterns from pooled six-donor condition objects](figures/six-donor-contact-patterns.png)
+
+*Six-donor pooled contact signaling patterns. Rows are pathways and columns
+are eEVT, Endothelial, or EVT cell groups. Control is on the left; disease is on the right.*
+
+![Secreted cell-type signaling patterns from pooled six-donor condition objects](figures/six-donor-secreted-patterns.png)
+
+*Six-donor pooled secreted signaling patterns. Rows are pathways and columns
+are eEVT, Endothelial, or EVT cell groups. Control is on the left; disease is on the right.*
 
 ### 05. Independent donors and individual-cell pathway maps
 
