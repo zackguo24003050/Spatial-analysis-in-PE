@@ -202,8 +202,7 @@ contact-focused restriction.
 threshold. Among selected pairs, expression-support scores for LEP–LEPR and
 JAG1–NOTCH1 were lower in FAM, while SPP1–CD44 and FN1–CD44 were higher.
 Restricting to nearby opposite-type cells changed little, so this branch did
-not become the main communication analysis. The bars summarize ligand and
-receptor expression, not a spatial interaction test.
+not become the main communication analysis. 
 
 ![Selected eEVT-to-endothelial ligand-receptor expression scores in the original FVB-FAM comparison and the k3 subset](figures/liana-selected-lr-expression.png)
 
@@ -248,9 +247,7 @@ interaction-count summaries and pooled condition-level comparisons.
 
 **Result.** The pooled condition networks prioritize NOTCH and NCAM in control.
 Disease shows stronger candidate
-inflammatory programs, including TNF and interleukin pathways. These pooled
-network differences are for pathway prioritization, not independent donor-level
-statistical tests.
+inflammatory programs, including TNF and interleukin pathways. 
 
 ![Contact and secreted pathway rankings from pooled six-donor condition objects](figures/six-donor-cellchat-ranknet.png)
 
@@ -364,8 +361,7 @@ comparison to a six-donor SpatialCellChat analysis.
 A methodological outcome was identifying and correcting cross-donor spatial
 edges in the pooled inference workflow. Donor-restricted sparse graph
 construction and explicit boundary checks now form part of both multisample
-scripts. This addresses spatial isolation between donors, while donor-level
-statistical analysis remains necessary for condition-level conclusions.
+scripts. 
 
 The initial COZI comparison suggested a weaker permutation-standardized eEVT
 self-neighbor signal in FAM than in FVB. This one-donor-per-condition
