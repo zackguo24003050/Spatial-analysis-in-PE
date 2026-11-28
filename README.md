@@ -324,9 +324,7 @@ cells from FAM, FCM, FEP, and FVS.
 types, with no obvious identity mismatch. For example, eEVT cells show
 detectable HLA-G and KRT7, with a weaker CXCR6 signal; these genes are not
 specific to eEVT in these plots. The selected LR genes are detected in the
-expected cell-type compartments. These checks support interpretation of the
-inferred pathways but do not directly validate segmentation boundaries,
-establish physical communication, or provide donor-level significance.
+expected cell-type compartments.
 
 ![Six-donor cell-identity check, with pooled control and disease panels](figures/cell-identity-check.png)
 
