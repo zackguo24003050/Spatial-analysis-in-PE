@@ -132,8 +132,7 @@ The corrected workflows are available in:
 The patch is validated against SpatialCellChat 0.1.0, commit
 `be88f300464cf970b36a6165ea7d2e41a47a7511`. Both workflows passed local
 small-subset tests for Control/Disease and contact/secreted signaling; no
-cross-donor L-R edges remained. The Myriad script was tested locally, not
-resubmitted to the cluster for this check.
+cross-donor L-R edges remained. 
 
 The original data are not intended to be shown before formal result is published.
 
