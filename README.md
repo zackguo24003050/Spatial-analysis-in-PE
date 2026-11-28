@@ -75,8 +75,10 @@ cohort planned for future study.
 ## Data and Analysis Design
 
 Contact-dependent signaling uses a 20 micrometer contact range. Secreted
-signaling uses a 250 micrometer interaction range. Both workflows calculate
-cell-group pathway probabilities and individual-cell pathway probabilities.
+signaling uses a 250 micrometer interaction range. Both signaling classes are
+analyzed at the cell-group pathway level. The Myriad workflow also calculates
+individual-cell pathway probabilities; the local multisample Rmd currently
+retains group-level pathway inference.
 The plot below illustrates the shorter contact range and the broader
 interaction range used for secreted signaling.
 
@@ -89,6 +91,44 @@ distance distributions considered in each setting.*
 The CellChat human database is supplemented with the candidate
 `CLEC11A-KIT` interaction described in the maternal-fetal interface literature
 [2].
+
+### Multi-donor spatial boundaries
+
+When auditing our pooled multi-donor SpatialCellChat objects, we detected
+spatial edges linking cells from different donors. In the package version used
+here, pooled coordinates were passed to the distance calculation without
+enforcing donor boundaries, so cells from unrelated tissue sections could be
+treated as spatial neighbours.
+
+We corrected this by constructing the distance and contact graphs separately
+within each donor (`samples`) and assembling them as sparse block-diagonal
+networks, up to the original cell ordering. The `computeCommunProb_boundary()`
+wrapper applies these graphs during communication inference and checks that
+the stored spatial graphs and cell-level L-R probabilities contain no
+cross-donor edges. This is a correction at graph construction, not deletion of
+edges from a finished result. The wrapper leaves the supplied model parameters
+and subsequent analysis steps unchanged; it does not replace donor-level
+statistical testing.
+
+The corrected workflows are available in:
+
+- **Local notebook:** [`SpatialCellChat multiple sample.Rmd`](SpatialCellChat%20multiple%20sample.Rmd).
+  The functions are embedded in the folded **Load the spatial boundary correction**
+  section ([module](SpatialCellChat%20multiple%20sample.Rmd#L35)); **Part II** calls
+  `computeCommunProb_boundary()` for contact and secreted signaling
+  ([inference calls](SpatialCellChat%20multiple%20sample.Rmd#L456)).
+- **Myriad script:** [`SpatialCellChat_multisample_compute_myriad.R`](SpatialCellChat_multisample_compute_myriad.R).
+  The script loads the [shared correction module](Scripts/spatial_boundary_patch/boundary_patch.R#L172)
+  near the input settings ([load step](SpatialCellChat_multisample_compute_myriad.R#L45))
+  and uses the same wrapper under **Infer cell-cell communication**
+  ([inference calls](SpatialCellChat_multisample_compute_myriad.R#L273)).
+  Keep the module at `PROJECT_DIR/Scripts/spatial_boundary_patch/boundary_patch.R`.
+
+The patch is validated against SpatialCellChat 0.1.0, commit
+`be88f300464cf970b36a6165ea7d2e41a47a7511`. Both workflows passed local
+small-subset tests for Control/Disease and contact/secreted signaling; no
+cross-donor L-R edges remained. The Myriad script was tested locally, not
+resubmitted to the cluster for this check.
 
 The original data are not intended to be shown before formal result is published.
 
